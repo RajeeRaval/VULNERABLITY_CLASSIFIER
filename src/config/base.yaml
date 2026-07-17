@@ -1,0 +1,131 @@
+project:
+  name: "gnn-transformer-vuln-classification"
+  version: "0.1.0"
+  seed: 42
+  output_dir: "outputs"
+  device: "cpu"                       # cpu | cuda | mps
+
+data:
+  datasets: ["bigvul", "devign", "diversevul"]
+  dataset_paths:
+    bigvul: "data/raw/bigvul"
+    devign: "data/raw/devign"
+    diversevul: "data/raw/diversevul"
+  languages: ["c", "cpp", "python", "java"]
+  split:
+    train: 0.8
+    val: 0.1
+    test: 0.1
+  cache_dir: "data/.cache"
+  max_samples_per_dataset: null       # null => use all available samples
+  shuffle: true
+  dataset_loader_kwargs: {}
+  # Example overrides for the two loaders with variable export schemas:
+  # dataset_loader_kwargs:
+  #   icvul:
+  #     column_map:
+  #       code: "function_body"
+  #   realvul:
+  #     default_cwe: "CWE-79"
+  export:
+    enabled: false
+    output_dir: "data/processed"
+    format: "csv"                     # csv | parquet
+    basename: "dataset"
+    write_report: true
+
+ast_cfg:
+  tree_sitter_grammars_dir: "third_party/tree-sitter-grammars"
+  parser_build_dir: "build/tree-sitter"
+  languages: ["c", "cpp", "python", "java"]
+  node_feature_dim: 128
+  edge_types: ["ast_child", "cfg_next", "cfg_branch_true", "cfg_branch_false", "cfg_loop_back", "cfg_switch_case", "cfg_return", "cfg_exception"]
+  max_nodes_per_graph: 2000
+  include_pdg:
+    enabled: false                    # PDG is a future addition, per design notes
+    include_data_dependencies: true
+    include_control_dependencies: true
+
+graph_encoder:
+  type: "gat"                         # gcn | gat
+  num_layers: 3
+  hidden_dim: 256
+  output_dim: 256
+  heads: 4                            # used only when type == gat
+  dropout: 0.1
+  activation: "relu"                  # relu | gelu | leaky_relu | elu | tanh
+  use_edge_features: true
+  residual: true
+  normalization: "batch_norm"         # batch_norm | layer_norm | none
+  pooling: "mean"                     # mean | max | attention
+
+transformer:
+  type: "graphcodebert"               # graphcodebert | sbert | roberta (see encoder_factory.py)
+  checkpoint: "microsoft/graphcodebert-base"
+  # Other checkpoints used when switching `type` via override/CLI, e.g.:
+  #   type: "sbert"    checkpoint: "sentence-transformers/all-MiniLM-L6-v2"
+  #   type: "roberta"  checkpoint: "roberta-base"
+  max_length: 512
+  pooling_strategy: "cls"             # cls | mean | max
+  freeze_base: false
+  long_context:
+    enabled: false                    # future stub, not yet implemented
+    strategy: "none"
+
+fusion:
+  method: "attention"                 # concat | attention | gated
+  graph_dim: 256                      # must match graph_encoder.output_dim
+  text_dim: 768                       # must match the chosen transformer's hidden size
+  fusion_dim: 512
+  dropout: 0.1
+
+backbone:
+  hidden_dims: [512, 256]
+  shared_output_dim: 256
+  activation: "relu"
+  dropout: 0.2
+
+classification_heads:
+  languages: ["c", "cpp", "python", "java"]
+  per_language_heads: true
+  vulnerability_num_classes: 2        # binary: vulnerable / not vulnerable
+  cwe_num_classes: 50
+  head_hidden_dim: 128
+  dropout: 0.1
+
+ensemble:
+  enabled: true
+  method: "weighted_average"          # voting | weighted_average | stacking
+  weights:
+    c: 1.0
+    cpp: 1.0
+    python: 1.0
+    java: 1.0
+
+training:
+  mode: "finetune"                    # pretrain | finetune
+  batch_size: 16
+  epochs: 20
+  learning_rate: 2.0e-5
+  weight_decay: 0.01
+  optimizer: "adamw"
+  scheduler: "linear_warmup"
+  warmup_ratio: 0.06
+  gradient_accumulation_steps: 1
+  early_stopping_patience: 5
+  target_accuracy: 0.85
+  target_recall: 0.80
+
+evaluation:
+  # macro_f1 is included because CWE classification is multi-class and
+  # typically class-imbalanced across CWE categories.
+  metrics: ["accuracy", "precision", "recall", "macro_f1"]
+  cwe_averaging: "macro"               # macro | weighted | micro
+  save_confusion_matrix: true
+
+logging:
+  log_dir: "logs"
+  checkpoint_dir: "checkpoints"
+  log_level: "INFO"
+  save_every_n_epochs: 1
+  use_tensorboard: true
